@@ -173,6 +173,7 @@ export default function EditorArea({
         { token: 'variable', foreground: 'e06c75' },
         { token: 'variable.parameter', foreground: 'd19a66' },
         { token: 'constant', foreground: 'd19a66', fontStyle: 'bold' },
+        { token: 'annotation', foreground: 'e06c75' },
       ],
       colors: {
         'editor.background': '#1a1a1f',
@@ -204,6 +205,7 @@ export default function EditorArea({
         { token: 'delimiter', foreground: '89ddff' },
         { token: 'operator', foreground: '89ddff' },
         { token: 'variable', foreground: 'f7768e' },
+        { token: 'annotation', foreground: 'f7768e' },
       ],
       colors: {
         'editor.background': '#16161e',
@@ -230,6 +232,7 @@ export default function EditorArea({
         { token: 'number', foreground: '005cc5' },
         { token: 'comment', foreground: '6a737d', fontStyle: 'italic' },
         { token: 'variable', foreground: '24292e' },
+        { token: 'annotation', foreground: 'd73a49' },
       ],
       colors: {
         'editor.background': '#ffffff',
