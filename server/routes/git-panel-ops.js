@@ -36,29 +36,76 @@ export function parsePorcelainZ(out) {
   return result;
 }
 
-/** Run git with an argument array (never a shell). Resolves with code -1 + ENOENT stderr if git is missing. */
-export function runGit(cwd, args) {
+export const DEFAULT_TIMEOUT_MS = 15000; // status/add/reset/show; callers may pass a longer one (commit uses 60 s)
+export const DEFAULT_MAX_BYTES = 5 * 1024 * 1024;
+
+function killTree(child) {
+  try {
+    if (process.platform === 'win32' && child.pid) {
+      spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { shell: false, windowsHide: true, stdio: 'ignore' }).on('error', () => {});
+    }
+    child.kill();
+  } catch {
+    /* already gone */
+  }
+}
+
+/**
+ * Run git with an argument array (never a shell). Pathspecs are always literal.
+ * Resolves with { code, stdout, stderr, missing?, timedOut?, tooLarge? }; never rejects.
+ * opts: { timeoutMs, maxBytes }.
+ */
+export function runGit(cwd, args, opts = {}) {
+  const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const maxBytes = opts.maxBytes ?? DEFAULT_MAX_BYTES;
   return new Promise((resolve) => {
     let child;
+    let done = false;
+    let timer;
+    const finish = (result) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      resolve(result);
+    };
     try {
-      child = spawn('git', args, { cwd, shell: false, windowsHide: true });
+      child = spawn('git', ['--literal-pathspecs', ...args], {
+        cwd,
+        shell: false,
+        windowsHide: true,
+        stdio: ['ignore', 'pipe', 'pipe'],
+        env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+      });
     } catch (err) {
-      resolve({ code: -1, stdout: '', stderr: String(err.message || err), missing: true });
+      finish({ code: -1, stdout: '', stderr: String(err.message || err), missing: true });
       return;
     }
     const out = [];
     const errc = [];
-    child.stdout.on('data', (d) => out.push(d));
-    child.stderr.on('data', (d) => errc.push(d));
+    let size = 0;
+    child.stdout.on('data', (d) => {
+      size += d.length;
+      if (size > maxBytes) {
+        killTree(child);
+        finish({ code: -1, stdout: '', stderr: 'Output too large', tooLarge: true });
+        return;
+      }
+      out.push(d);
+    });
+    child.stderr.on('data', (d) => { if (errc.length < 64) errc.push(d); });
     child.on('error', (err) => {
-      resolve({ code: -1, stdout: '', stderr: String(err.message || err), missing: err.code === 'ENOENT' });
+      finish({ code: -1, stdout: '', stderr: String(err.message || err), missing: err.code === 'ENOENT' });
     });
     child.on('close', (code) => {
-      resolve({
+      finish({
         code: code ?? -1,
         stdout: Buffer.concat(out).toString('utf8'),
         stderr: Buffer.concat(errc).toString('utf8'),
       });
     });
+    timer = setTimeout(() => {
+      killTree(child);
+      finish({ code: -1, stdout: '', stderr: 'git timed out', timedOut: true });
+    }, timeoutMs);
   });
 }

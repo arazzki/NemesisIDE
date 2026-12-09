@@ -31,7 +31,7 @@ export default function DiffOverlay({ api, theme }) {
           })
         ]);
         if (controller.signal.aborted) return;
-        setState((s) => (s && s.path === path ? { ...s, status: 'done', original: head.content, modified: work.content } : s));
+        setState((s) => (s && s.path === path ? { ...s, status: head.binary ? 'binary' : 'done', original: head.content, modified: work.content } : s));
       } catch (err) {
         if (controller.signal.aborted || err?.name === 'AbortError') return;
         setState((s) => (s && s.path === path ? { ...s, status: 'error', error: err.message || 'Gagal memuat diff' } : s));
@@ -104,6 +104,9 @@ export default function DiffOverlay({ api, theme }) {
           )}
           {state.status === 'error' && (
             <div role="alert" className="p-3 text-sm">{state.error}</div>
+          )}
+          {state.status === 'binary' && (
+            <div role="status" className="p-3 text-sm" style={{ color: sb.textMuted }}>File biner tidak dapat ditampilkan</div>
           )}
           {state.status === 'done' && (
             <DiffEditor

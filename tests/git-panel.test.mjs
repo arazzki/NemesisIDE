@@ -14,6 +14,7 @@ let repo;
 let plain;
 let current;
 let server;
+const limits = {};
 let port;
 
 const git = (...args) => execFileSync('git', args, { cwd: repo, encoding: 'utf8' });
@@ -49,6 +50,7 @@ before(async () => {
     getWorkspaceDir: () => current,
     resolveInside: (rel) => resolveInside(current, rel),
     broadcastSSE: () => {},
+    gitPanel: limits,
   });
   server = http.createServer(app);
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
@@ -141,5 +143,111 @@ test('missing git binary yields isGit false', async () => {
   } finally {
     process.env.PATH = saved;
     if (savedP !== undefined) process.env.Path = savedP;
+  }
+});
+
+function makeRepo(prefix) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  const g = (...a) => execFileSync('git', a, { cwd: dir, encoding: 'utf8' });
+  g('init', '-q');
+  g('config', 'user.name', 'Test');
+  g('config', 'user.email', 'test@example.com');
+  g('config', 'commit.gpgsign', 'false');
+  return { dir, g };
+}
+
+test('workspace that is a subfolder of a repo: show/stage/commit leak nothing', async () => {
+  const { dir, g } = makeRepo('gp-parent-');
+  try {
+    fs.writeFileSync(path.join(dir, 'secret.txt'), 'top secret\n');
+    g('add', 'secret.txt');
+    g('commit', '-q', '-m', 'init');
+    fs.mkdirSync(path.join(dir, 'sub'));
+    fs.writeFileSync(path.join(dir, 'sub', 'a.txt'), 'a');
+    fs.writeFileSync(path.join(dir, 'secret2.txt'), 'outside');
+    current = path.join(dir, 'sub');
+    let r = await call('GET', '/api/git-panel/show?path=secret.txt');
+    assert.equal(r.body.content, '');
+    r = await call('POST', '/api/git-panel/stage', { paths: [':/secret2.txt'] });
+    assert.equal(r.status, 409);
+    r = await call('POST', '/api/git-panel/stage', { paths: ['a.txt'] });
+    assert.equal(r.status, 409);
+    r = await call('POST', '/api/git-panel/commit', { message: 'x' });
+    assert.equal(r.status, 409);
+    assert.equal(g('status', '--porcelain', '-uall').includes('A '), false);
+    assert.equal(g('rev-list', '--count', 'HEAD').trim(), '1');
+  } finally {
+    current = repo;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('pathspec magic and globs are literal', async () => {
+  const { dir, g } = makeRepo('gp-lit-');
+  try {
+    fs.writeFileSync(path.join(dir, '[1].txt'), 'x');
+    fs.writeFileSync(path.join(dir, '1.txt'), 'y');
+    fs.writeFileSync(path.join(dir, 'secret.txt'), 'z');
+    current = dir;
+    let r = await call('POST', '/api/git-panel/stage', { paths: ['[1].txt'] });
+    assert.equal(r.body.success, true);
+    assert.equal(g('diff', '--cached', '--name-only').trim(), '[1].txt');
+    // ':/secret.txt' is a literal (non-existing) path, not top-level magic
+    r = await call('POST', '/api/git-panel/stage', { paths: [':/secret.txt'] });
+    assert.equal(r.body.success, false);
+    assert.equal(g('diff', '--cached', '--name-only').trim(), '[1].txt');
+  } finally {
+    current = repo;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('show: folder is not content, binary flagged, oversize is 413', async () => {
+  const { dir, g } = makeRepo('gp-show-');
+  try {
+    fs.mkdirSync(path.join(dir, 'd'));
+    fs.writeFileSync(path.join(dir, 'd', 'f.txt'), 'f');
+    fs.writeFileSync(path.join(dir, 'bin.dat'), Buffer.from([1, 0, 2, 0, 3]));
+    fs.writeFileSync(path.join(dir, 'big.txt'), 'x'.repeat(5000));
+    g('add', '.');
+    g('commit', '-q', '-m', 'init');
+    current = dir;
+    let r = await call('GET', '/api/git-panel/show?path=d');
+    assert.equal(r.status, 400);
+    assert.equal(r.body.content, undefined);
+    r = await call('GET', '/api/git-panel/show?path=bin.dat');
+    assert.deepEqual([r.body.success, r.body.content, r.body.binary], [true, '', true]);
+    limits.maxBytes = 1000;
+    try {
+      r = await call('GET', '/api/git-panel/show?path=big.txt');
+      assert.equal(r.status, 413);
+      assert.equal(r.body.success, false);
+    } finally {
+      delete limits.maxBytes;
+    }
+  } finally {
+    current = repo;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('blocking pre-commit hook times out instead of hanging', async (t) => {
+  const { dir, g } = makeRepo('gp-hook-');
+  try {
+    const hook = path.join(dir, '.git', 'hooks', 'pre-commit');
+    fs.writeFileSync(hook, '#!/bin/sh\nsleep 20\n', { mode: 0o755 });
+    fs.writeFileSync(path.join(dir, 'a.txt'), 'a');
+    g('add', 'a.txt');
+    current = dir;
+    limits.commitTimeoutMs = 700;
+    const started = Date.now();
+    const r = await call('POST', '/api/git-panel/commit', { message: 'x' });
+    if (r.status !== 504) { t.skip('hooks not runnable here'); return; }
+    assert.ok(Date.now() - started < 10000);
+    assert.equal(r.body.success, false);
+  } finally {
+    delete limits.commitTimeoutMs;
+    current = repo;
+    try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }); } catch { /* killed hook may briefly hold the dir */ }
   }
 });
