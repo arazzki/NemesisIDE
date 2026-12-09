@@ -38,6 +38,8 @@ We are committed to providing a friendly, safe, and welcoming environment for al
    ```
 4. **Make your changes** and test thoroughly:
    ```bash
+   npm run lint
+   npm test
    npm run build
    ```
 5. **Commit your changes** using conventional commit messages (see below).
