@@ -1,11 +1,18 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useCallback, useRef, Suspense, lazy } from 'react';
 import { Folder } from 'lucide-react';
 import ActivityBar from './components/ActivityBar';
 import Sidebar from './components/Sidebar';
-import EditorArea from './components/EditorArea';
-import TerminalPanel from './components/TerminalPanel';
 import StatusBar from './components/StatusBar';
 import { getTheme } from './utils/themeHelper';
+
+// Monaco (inside EditorArea) is by far the heaviest dependency: load it on demand so the
+// activity bar, sidebar and status bar paint immediately.
+const EditorArea = lazy(() => import('./components/EditorArea'));
+const TerminalPanel = lazy(() => import('./components/TerminalPanel'));
+
+function PaneFallback() {
+  return <div className="flex-1 min-h-0 flex items-center justify-center text-xs text-zinc-500">Memuat editor…</div>;
+}
 
 const normalizeText = (str) => (str || '').replace(/\r\n/g, '\n');
 const normalizePath = (p) => (p || '').replace(/\\/g, '/').replace(/^\.?\//, '').toLowerCase();
@@ -815,6 +822,7 @@ export default function App() {
 
         {/* Center & Right: Editor Area + Integrated Terminal */}
         <div className="flex-1 min-h-0 flex flex-col h-full overflow-hidden">
+          <Suspense fallback={<PaneFallback />}>
           <EditorArea
             tabs={tabs}
             activeTabPath={activeTabPath}
@@ -832,8 +840,10 @@ export default function App() {
             onCursorChange={(line, col) => setCursorPosition({ line, col })}
             theme={theme}
           />
+          </Suspense>
 
           {/* Bottom Integrated Terminal */}
+          <Suspense fallback={null}>
           <TerminalPanel
             isOpen={isTerminalOpen}
             onClose={() => setIsTerminalOpen(false)}
@@ -844,6 +854,7 @@ export default function App() {
             onStopProcess={handleStopProcess}
             theme={theme}
           />
+          </Suspense>
         </div>
       </div>
 
