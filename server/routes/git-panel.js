@@ -6,7 +6,7 @@ const NOT_GIT = { success: true, isGit: false, branch: '', ahead: 0, behind: 0, 
 
 function sameDir(a, b) {
   try {
-    const norm = (p) => fs.realpathSync(p).replace(/[\/]+$/, '');
+    const norm = (p) => fs.realpathSync(p).replace(/[\\/]+$/, '');
     const x = norm(a);
     const y = norm(b);
     return process.platform === 'win32' ? x.toLowerCase() === y.toLowerCase() : x === y;
