@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { rankCommands, shouldRestoreEditorFocus } from './logic.js';
 
+const OVERLAY_ID = 'command-palette';
+
 export default function Palette({ api, theme }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -9,6 +11,7 @@ export default function Palette({ api, theme }) {
   const listRef = useRef(null);
   const panelRef = useRef(null);
   const timerRef = useRef(null);
+  const closeRef = useRef(null);
 
   useEffect(() => () => clearTimeout(timerRef.current), []);
 
@@ -17,6 +20,9 @@ export default function Palette({ api, theme }) {
     setQuery('');
     setSelected(0);
     setOpen(true);
+    // One modal at a time: closes e.g. the diff or quick open; the host closes us the same way
+    // (reason 'superseded') or on Esc pressed anywhere (reason 'escape').
+    api.overlays?.open(OVERLAY_ID, (reason) => closeRef.current?.(reason));
   }), [api]);
 
   useEffect(() => {
@@ -32,6 +38,7 @@ export default function Palette({ api, theme }) {
   if (!open) return null;
 
   const close = (reason) => {
+    api.overlays?.close(OVERLAY_ID);
     setOpen(false);
     clearTimeout(timerRef.current);
     timerRef.current = setTimeout(() => {
@@ -40,6 +47,8 @@ export default function Palette({ api, theme }) {
       if (shouldRestoreEditorFocus({ reason, activeElementIsBodyOrPalette })) api.getEditor()?.focus();
     }, 0);
   };
+
+  closeRef.current = close;
 
   const run = (cmd) => {
     if (!cmd) return;
