@@ -16,6 +16,8 @@ export default function StatusBar({
   const { registry, api, theme: featureTheme } = useFeatures();
   const leftItems = registry.statusItems.filter((s) => s.align === 'left');
   const rightItems = registry.statusItems.filter((s) => s.align === 'right');
+  // A feature can take over the built-in branch indicator with `replaces: 'builtin-branch'`.
+  const showBuiltinBranch = !registry.statusItems.some((s) => s.replaces === 'builtin-branch');
   const currentLang = activeFile ? getLanguageFromPath(activeFile.path) : 'Plain Text';
 
   return (
@@ -29,10 +31,12 @@ export default function StatusBar({
     >
       {/* Left info */}
       <div className="flex items-center space-x-4">
-        <div className={`flex items-center space-x-1.5 font-medium ${theme.statusBar.branchColor}`}>
-          <GitBranch size={12} />
-          <span>main</span>
-        </div>
+        {showBuiltinBranch && (
+          <div className={`flex items-center space-x-1.5 font-medium ${theme.statusBar.branchColor}`}>
+            <GitBranch size={12} />
+            <span>main</span>
+          </div>
+        )}
 
         {saveStatus && (
           <div className="flex items-center space-x-1 text-emerald-400">
