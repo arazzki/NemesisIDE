@@ -94,8 +94,10 @@ tests/*.test.mjs              node:test files
   fetchApi(path: string, init?: RequestInit): Promise<any>,   // JSON; throws Error(message) on !success
   events: { on(name: string, fn: (payload?: any) => void): () => void, emit(name: string, payload?: any): void },
   overlays: {                                   // one-modal-at-a-time (added in the final fix wave)
-    open(id: string, close: () => void): void,  // call when the overlay opens: closes every other
-                                                // registered overlay, then emits 'overlay:open' {id}
+    open(id: string, close: (reason: 'superseded' | 'escape') => void): void,
+                                                // call when the overlay opens: closes every other
+                                                // registered overlay with close('superseded'), then
+                                                // emits 'overlay:open' {id}; host Esc -> close('escape')
     close(id: string): void,                    // call from the overlay's own close path
     closeTop(): boolean, isOpen(): boolean,
   },
