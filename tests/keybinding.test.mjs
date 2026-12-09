@@ -32,3 +32,27 @@ test('macOS option+letter matches via e.code', () => {
 test('mismatching code still fails', () => {
   assert.equal(matchesKeybinding({ key: 'x', code: 'KeyX', ctrlKey: true, shiftKey: false, metaKey: false, altKey: false }, 'ctrl+p'), false);
 });
+
+// Layout safety: e.code is only a fallback when e.key is not an ASCII letter/digit.
+const kev = (o) => ({ ctrlKey: false, shiftKey: false, metaKey: false, altKey: false, ...o });
+test('Dvorak Ctrl+L (physical P) does not match ctrl+p', () => {
+  assert.equal(matchesKeybinding(kev({ key: 'l', code: 'KeyP', ctrlKey: true }), 'ctrl+p'), false);
+});
+test('Dvorak Ctrl+I (physical G) does not match ctrl+g', () => {
+  assert.equal(matchesKeybinding(kev({ key: 'i', code: 'KeyG', ctrlKey: true }), 'ctrl+g'), false);
+});
+test('Dvorak Ctrl+Shift+L (physical P) does not match ctrl+shift+p', () => {
+  assert.equal(matchesKeybinding(kev({ key: 'L', code: 'KeyP', ctrlKey: true, shiftKey: true }), 'ctrl+shift+p'), false);
+});
+test('Dvorak Ctrl+P (physical R) matches ctrl+p by e.key', () => {
+  assert.equal(matchesKeybinding(kev({ key: 'p', code: 'KeyR', ctrlKey: true }), 'ctrl+p'), true);
+});
+test('AZERTY Ctrl+Q (physical A) does not match ctrl+a', () => {
+  assert.equal(matchesKeybinding(kev({ key: 'q', code: 'KeyA', ctrlKey: true }), 'ctrl+a'), false);
+});
+test('AZERTY unshifted digit key (& on Digit1) matches ctrl+1 via e.code', () => {
+  assert.equal(matchesKeybinding(kev({ key: '&', code: 'Digit1', ctrlKey: true }), 'ctrl+1'), true);
+});
+test('Cyrillic Ctrl+з (physical P) matches ctrl+p via e.code', () => {
+  assert.equal(matchesKeybinding(kev({ key: 'з', code: 'KeyP', ctrlKey: true }), 'ctrl+p'), true);
+});

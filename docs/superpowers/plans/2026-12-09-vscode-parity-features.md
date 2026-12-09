@@ -64,10 +64,13 @@ tests/*.test.mjs              node:test files
 {
   id: string,                                   // equals folder name
   commands?: Array<{ id: string, title: string, keybinding?: string, hidden?: boolean,
+                     allowInModal?: boolean,   // keybinding may fire while a modal overlay is open
+                                               // (only for commands that open a replacing overlay)
                      run: (api: FeatureApi) => void | Promise<void> }>,
   sidebarViews?: Array<{ id: string, title: string, icon: React.ComponentType<{size?: number}>,
                          component: React.ComponentType<{ api: FeatureApi, theme: object }> }>,
   statusItems?: Array<{ id: string, align: 'left' | 'right', priority: number,
+                        replaces?: 'builtin-branch',   // hides the built-in branch indicator
                         component: React.ComponentType<{ api: FeatureApi, theme: object }> }>,
   overlays?: Array<React.ComponentType<{ api: FeatureApi, theme: object }>>,  // always mounted
   onReady?: (api: FeatureApi) => void | boolean | Promise<void | boolean>,   // true = "I opened the initial files"
@@ -90,7 +93,19 @@ tests/*.test.mjs              node:test files
   getMonaco(): typeof import('monaco-editor') | null,
   fetchApi(path: string, init?: RequestInit): Promise<any>,   // JSON; throws Error(message) on !success
   events: { on(name: string, fn: (payload?: any) => void): () => void, emit(name: string, payload?: any): void },
-  // events emitted by the host: 'tabs:changed', 'workspace:changed', 'editor:ready'
+  overlays: {                                   // one-modal-at-a-time (added in the final fix wave)
+    open(id: string, close: (reason: 'superseded' | 'escape') => void): void,
+                                                // call when the overlay opens: closes every other
+                                                // registered overlay with close('superseded'), then
+                                                // emits 'overlay:open' {id}; host Esc -> close('escape')
+    close(id: string): void,                    // call from the overlay's own close path
+    closeTop(): boolean, isOpen(): boolean,
+  },
+  // events emitted by the host: 'tabs:changed' (only when tab paths, dirty flags or the active tab
+  // change - not per keystroke), 'workspace:changed', 'editor:ready', 'overlay:open' {id}
+  // Keybinding dispatch: while a modal is open (api.overlays.isOpen() or any [aria-modal="true"])
+  // only commands with allowInModal run; others are swallowed. A window-level Esc (bubble phase,
+  // skipped if an inner handler called preventDefault) closes the topmost registered overlay.
 }
 ```
 
