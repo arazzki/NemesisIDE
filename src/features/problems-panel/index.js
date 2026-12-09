@@ -8,6 +8,7 @@ export default {
       id: 'problems.open',
       title: 'Tampilkan Masalah',
       keybinding: 'ctrl+shift+m',
+      allowInModal: true, // replaces whatever modal is open (it closes itself via api.overlays)
       run: (api) => api.events.emit('problems:open')
     }
   ],

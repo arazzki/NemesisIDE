@@ -3,6 +3,7 @@ import { XCircle, AlertTriangle, Info } from 'lucide-react';
 import { groupMarkers, severityClass, shouldRestoreEditorFocus } from './logic.js';
 
 const LIST_ID = 'problems-list';
+const OVERLAY_ID = 'problems-panel';
 const optId = (i) => `problems-opt-${i}`;
 const SEVERITY = {
   8: { icon: XCircle, label: 'Kesalahan' },
@@ -17,6 +18,7 @@ export default function ProblemsOverlay({ api, theme }) {
   const listRef = useRef(null);
   const panelRef = useRef(null);
   const timerRef = useRef(null);
+  const closeRef = useRef(null);
 
   useEffect(() => () => clearTimeout(timerRef.current), []);
 
@@ -24,6 +26,9 @@ export default function ProblemsOverlay({ api, theme }) {
     clearTimeout(timerRef.current);
     setSelected(0);
     setOpen(true);
+    // One modal at a time: closes e.g. the palette; the host closes us the same way
+    // (reason 'superseded') or on Esc pressed anywhere (reason 'escape').
+    api.overlays?.open(OVERLAY_ID, (reason) => closeRef.current?.(reason));
   }), [api]);
 
   // While open, read markers and keep them live (re-subscribed if the editor remounts).
@@ -59,6 +64,7 @@ export default function ProblemsOverlay({ api, theme }) {
   if (!open) return null;
 
   const close = (reason) => {
+    api.overlays?.close(OVERLAY_ID);
     setOpen(false);
     clearTimeout(timerRef.current);
     timerRef.current = setTimeout(() => {
@@ -67,6 +73,8 @@ export default function ProblemsOverlay({ api, theme }) {
       if (shouldRestoreEditorFocus({ reason, activeElementIsBodyOrPalette })) api.getEditor()?.focus();
     }, 0);
   };
+
+  closeRef.current = close;
 
   const run = (entry) => {
     if (!entry) return;
@@ -103,6 +111,9 @@ export default function ProblemsOverlay({ api, theme }) {
         role="dialog"
         aria-modal="true"
         aria-label="Masalah"
+        tabIndex={-1}
+        onKeyDown={onKeyDown}
+        onFocus={(e) => { if (e.target === e.currentTarget) listRef.current?.focus(); }}
         className="w-[640px] max-w-[90vw] rounded-lg shadow-2xl overflow-hidden"
         style={{ background: sb.contextMenuBg, border: `1px solid ${sb.contextMenuBorder}`, color: sb.text }}
       >
@@ -116,7 +127,6 @@ export default function ProblemsOverlay({ api, theme }) {
           tabIndex={0}
           aria-label="Daftar masalah"
           aria-activedescendant={flat[index] ? optId(index) : undefined}
-          onKeyDown={onKeyDown}
           className="max-h-[360px] overflow-y-auto outline-none"
         >
           {flat.length === 0 && (

@@ -60,3 +60,7 @@ test('severityClass maps severities to Tailwind classes (info has none)', () => 
   assert.equal(severityClass(4), 'text-amber-500');
   assert.equal(severityClass(2), '');
 });
+
+test('shouldRestoreEditorFocus does not steal focus when superseded by another overlay', () => {
+  assert.equal(shouldRestoreEditorFocus({ reason: 'superseded', activeElementIsBodyOrPalette: true }), false);
+});
