@@ -11,15 +11,17 @@ export function tabsSignature(tabs, activeTabPath) {
 
 /**
  * One-modal-at-a-time registry for feature overlays.
- * open(id, close): registers `close` for `id` and closes every other registered overlay first.
+ * open(id, close): registers `close` for `id` and closes every other registered overlay first
+ *   (calling their close('superseded')).
  * close(id): forgets `id` (call it from the overlay's own close path).
- * closeTop(): closes the topmost overlay (window-level Esc); returns whether one was closed.
+ * closeTop(): closes the topmost overlay with close('escape') (window-level Esc); returns
+ *   whether one was closed.
  */
 export function createOverlayStack(onOpen) {
   let entries = [];
-  const callClose = (entry) => {
+  const callClose = (entry, reason) => {
     try {
-      entry.close();
+      entry.close(reason);
     } catch (err) {
       console.error('[features] overlay close failed:', err);
     }
@@ -28,7 +30,7 @@ export function createOverlayStack(onOpen) {
     open(id, close) {
       const others = entries.filter((e) => e.id !== id);
       entries = [];
-      others.forEach(callClose);
+      others.forEach((e) => callClose(e, 'superseded'));
       entries.push({ id, close });
       if (onOpen) onOpen(id);
     },
@@ -39,7 +41,7 @@ export function createOverlayStack(onOpen) {
       const top = entries[entries.length - 1];
       if (!top) return false;
       entries = entries.slice(0, -1);
-      callClose(top);
+      callClose(top, 'escape');
       return true;
     },
     top() {
