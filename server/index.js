@@ -59,7 +59,7 @@ const allowedOrigins = buildAllowedOrigins(PORT);
 // Security: reject foreign Hosts/Origins before anything else (API runs shell commands).
 app.use(localOnlyGuard(allowedOrigins));
 app.use(cors({
-  origin: (origin, cb) => cb(null, !origin || allowedOrigins.has(origin)),
+  origin: (origin, cb) => cb(null, !origin || allowedOrigins.has(origin) || origin === 'null'),
 }));
 app.use(express.json());
 

@@ -30,28 +30,35 @@ export function buildAllowedOrigins(port, extra = process.env.NEMESIS_ALLOWED_OR
 /**
  * Returns null when the request is acceptable, otherwise a reason string.
  */
-export function checkRequest(headers, allowedOrigins) {
+export function checkRequest(headers, allowedOrigins, req = {}) {
+  // The sandboxed live-preview iframe has an opaque ("null") origin; let it read
+  // static workspace assets (GET/HEAD /workspace-preview/*) but nothing else.
+  const isPreviewAsset =
+    headers.origin === 'null' &&
+    ['GET', 'HEAD'].includes(req.method) &&
+    typeof req.path === 'string' && req.path.startsWith('/workspace-preview/');
+
   // DNS-rebinding protection: only loopback Host headers are served.
   if (!LOOPBACK_HOSTS.has(hostnameOf(headers.host))) {
     return 'Host not allowed';
   }
   // Cross-origin browser requests must come from a known origin.
   const origin = headers.origin;
-  if (origin && !allowedOrigins.has(origin)) {
+  if (origin && !allowedOrigins.has(origin) && !isPreviewAsset) {
     return 'Origin not allowed';
   }
   // Requests that carry no Origin (e.g. <img src>, navigations) still announce
   // themselves via Fetch Metadata: block anything initiated by another site.
   const site = headers['sec-fetch-site'];
   if (site && site !== 'same-origin' && site !== 'same-site' && site !== 'none') {
-    if (!(origin && allowedOrigins.has(origin))) return 'Cross-site request blocked';
+    if (!(origin && allowedOrigins.has(origin)) && !isPreviewAsset) return 'Cross-site request blocked';
   }
   return null;
 }
 
 export function localOnlyGuard(allowedOrigins) {
   return (req, res, next) => {
-    const reason = checkRequest(req.headers, allowedOrigins);
+    const reason = checkRequest(req.headers, allowedOrigins, { method: req.method, path: req.path });
     if (reason) return res.status(403).json({ success: false, error: reason });
     next();
   };
