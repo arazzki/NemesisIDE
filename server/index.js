@@ -6,6 +6,7 @@ import { fileURLToPath } from 'url';
 import { spawn } from 'child_process';
 import { getTemplateForFile } from './templates.js';
 import { resolveInside } from './pathSafety.js';
+import { buildAllowedOrigins, localOnlyGuard, LOOPBACK_BIND } from './security.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -54,7 +55,13 @@ if (!fs.existsSync(WORKSPACE_DIR)) {
   fs.mkdirSync(WORKSPACE_DIR, { recursive: true });
 }
 
-app.use(cors());
+const allowedOrigins = buildAllowedOrigins(PORT);
+
+// Security: reject foreign Hosts/Origins before anything else (API runs shell commands).
+app.use(localOnlyGuard(allowedOrigins));
+app.use(cors({
+  origin: (origin, cb) => cb(null, !origin || allowedOrigins.has(origin) || origin === 'null'),
+}));
 app.use(express.json());
 
 // Serve static workspace files for live web preview
@@ -256,8 +263,7 @@ app.get('/api/events', (req, res) => {
   res.writeHead(200, {
     'Content-Type': 'text/event-stream',
     'Cache-Control': 'no-cache, no-transform',
-    'Connection': 'keep-alive',
-    'Access-Control-Allow-Origin': '*'
+    'Connection': 'keep-alive'
   });
 
   sseClients.add(res);
@@ -883,7 +889,7 @@ export { app };
 
 export function startServer(port = PORT) {
   return new Promise((resolve) => {
-    const server = app.listen(port, () => {
+    const server = app.listen(port, LOOPBACK_BIND, () => {
       console.log(`[Backend] Nemesis IDE berjalan di http://localhost:${port}`);
       console.log(`[Backend] Workspace folder: ${WORKSPACE_DIR}`);
       resolve(server);
