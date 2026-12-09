@@ -5,6 +5,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { spawn } from 'child_process';
 import { getTemplateForFile } from './templates.js';
+import { resolveInside } from './pathSafety.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -63,12 +64,7 @@ app.use('/workspace-preview', (req, res, next) => {
 
 // Helper: validate and resolve safe paths inside WORKSPACE_DIR
 function getSafePath(relativePath) {
-  const safeRelative = (relativePath || '').replace(/^(\.\.[\/\\])+/, '');
-  const targetPath = path.resolve(WORKSPACE_DIR, safeRelative);
-  if (!targetPath.startsWith(WORKSPACE_DIR)) {
-    throw new Error('Access denied: path outside workspace.');
-  }
-  return targetPath;
+  return resolveInside(WORKSPACE_DIR, relativePath);
 }
 
 // Helper: create directory only if missing.
