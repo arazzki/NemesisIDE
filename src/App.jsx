@@ -6,6 +6,7 @@ import StatusBar from './components/StatusBar';
 import { getTheme } from './utils/themeHelper';
 import FeatureHost from './features/FeatureHost';
 import { loadFeatureModules } from './features';
+import { createRevealController } from './features/reveal';
 
 // Monaco (inside EditorArea) is by far the heaviest dependency: load it on demand so the
 // activity bar, sidebar and status bar paint immediately.
@@ -63,17 +64,11 @@ export default function App() {
   const featureModules = useMemo(() => loadFeatureModules(), []);
   const apiStateRef = useRef({ tree: [], tabs: [], activeTabPath: null, workspaceInfo: { path: '', name: 'Workspace' } });
   const handleOpenFileRef = useRef();
-  const featureEditorRef = useRef(null);
-  const featureMonacoRef = useRef(null);
-  const pendingRevealRef = useRef(null);
+  const revealCtrlRef = useRef(null);
+  if (!revealCtrlRef.current) revealCtrlRef.current = createRevealController();
   const api = useMemo(() => {
     const listeners = new Map();
-    const reveal = (pos) => {
-      const editor = featureEditorRef.current;
-      editor.revealLineInCenter(pos.line);
-      editor.setPosition({ lineNumber: pos.line, column: pos.column || 1 });
-      editor.focus();
-    };
+    const revealCtrl = revealCtrlRef.current;
     const instance = {
       get workspace() { return apiStateRef.current.workspaceInfo; },
       get tree() { return apiStateRef.current.tree; },
@@ -83,13 +78,7 @@ export default function App() {
       async openFile(filePath, opts) {
         await handleOpenFileRef.current(filePath);
         if (!opts || !opts.line) return;
-        if (!featureEditorRef.current) {
-          pendingRevealRef.current = opts;
-          return;
-        }
-        // Let the editor swap to the newly opened tab's model before moving the cursor.
-        await new Promise((resolve) => setTimeout(resolve, 50));
-        reveal(opts);
+        await revealCtrl.reveal(filePath, opts);
       },
       async runCommand(id) {
         const cmd = instance.commands.find((c) => c.id === id);
@@ -97,8 +86,8 @@ export default function App() {
         await cmd.run(instance);
       },
       setActiveView,
-      getEditor: () => featureEditorRef.current,
-      getMonaco: () => featureMonacoRef.current,
+      getEditor: () => revealCtrl.getEditor(),
+      getMonaco: () => revealCtrl.getMonaco(),
       async fetchApi(path, init) {
         const res = await fetch(path, init);
         const data = await res.json();
@@ -117,14 +106,8 @@ export default function App() {
       }
     };
     instance.onEditorReady = (editor, monaco) => {
-      featureEditorRef.current = editor;
-      featureMonacoRef.current = monaco;
+      revealCtrl.attach(editor, monaco);
       instance.events.emit('editor:ready');
-      if (pendingRevealRef.current) {
-        const pos = pendingRevealRef.current;
-        pendingRevealRef.current = null;
-        setTimeout(() => reveal(pos), 50);
-      }
     };
     return instance;
   }, []);
