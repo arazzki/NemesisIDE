@@ -1,8 +1,13 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Minus, Plus, RefreshCw } from 'lucide-react';
-import { baseName, canCommit, dirName, postJson, splitChanges, statusLabel } from './logic.js';
+import {
+  baseName, canCommit, consumeCommitFocus, createDebouncer, createRateGate, dirName, gitViewStore, postJson,
+  splitChanges, statusLabel
+} from './logic.js';
 
 const POLL_MS = 5000;
+const DEBOUNCE_MS = 800; // trailing refetch after tab changes
+const FOCUS_MIN_INTERVAL_MS = 5000;
 
 function FileRow({ file, sb, actionLabel, actionIcon: Icon, onAction, onOpen, busy }) {
   const dir = dirName(file.path);
@@ -40,7 +45,12 @@ export default function GitView({ api, theme }) {
   const sb = theme.sidebar;
   const [info, setInfo] = useState(null);
   const [error, setError] = useState('');
-  const [message, setMessage] = useState('');
+  // The commit message lives in a module-level store so it survives switching sidebar views.
+  const [message, setMessageState] = useState(() => gitViewStore.get(api.workspace.path).message);
+  const setMessage = useCallback((m) => {
+    gitViewStore.set(api.workspace.path, { message: m });
+    setMessageState(m);
+  }, [api]);
   const [busy, setBusy] = useState(false);
   const textareaRef = useRef(null);
   const ctrlRef = useRef(null);
@@ -55,7 +65,8 @@ export default function GitView({ api, theme }) {
       if (controller.signal.aborted) return;
       setInfo(data);
       setError('');
-      api.events.emit('git-panel:changed');
+      // Share the fresh result so BranchStatus does not start its own git status.
+      api.events.emit('git-panel:changed', { data });
     } catch (err) {
       if (controller.signal.aborted || err?.name === 'AbortError') return;
       setError(err.message || 'Gagal memuat status git');
@@ -65,9 +76,20 @@ export default function GitView({ api, theme }) {
   useEffect(() => {
     mountedRef.current = true;
     refresh();
-    const offTabs = api.events.on('tabs:changed', refresh);
-    const offFocus = api.events.on('git-panel:focus', () => textareaRef.current?.focus());
-    const onWinFocus = () => refresh();
+    const debounced = createDebouncer(refresh, DEBOUNCE_MS);
+    const focusGate = createRateGate(FOCUS_MIN_INTERVAL_MS);
+    focusGate.allow(); // the mount fetch counts as the first one
+    const offTabs = api.events.on('tabs:changed', debounced.trigger);
+    const offFocus = api.events.on('git-panel:focus', () => {
+      if (textareaRef.current && consumeCommitFocus()) textareaRef.current.focus();
+    });
+    const offWorkspace = api.events.on('workspace:changed', () => {
+      gitViewStore.reset();
+      setMessageState(gitViewStore.get(api.workspace.path).message);
+      debounced.cancel();
+      refresh();
+    });
+    const onWinFocus = () => { if (focusGate.allow()) refresh(); };
     window.addEventListener('focus', onWinFocus);
     // The sidebar view is only mounted while visible, so polling here is "only while visible".
     const timer = setInterval(() => { if (!document.hidden) refresh(); }, POLL_MS);
@@ -75,11 +97,17 @@ export default function GitView({ api, theme }) {
       mountedRef.current = false;
       offTabs();
       offFocus();
+      offWorkspace();
+      debounced.cancel();
       window.removeEventListener('focus', onWinFocus);
       clearInterval(timer);
       ctrlRef.current?.abort();
     };
   }, [api, refresh]);
+
+  useEffect(() => {
+    if (info?.isGit && textareaRef.current && consumeCommitFocus()) textareaRef.current.focus();
+  }, [info]);
 
   const act = async (fn) => {
     setBusy(true);
@@ -101,9 +129,12 @@ export default function GitView({ api, theme }) {
 
   const commit = () => {
     if (!commitEnabled) return;
+    const ws = api.workspace.path;
     act(async () => {
       await api.fetchApi('/api/git-panel/commit', postJson({ message }));
-      if (mountedRef.current) setMessage('');
+      // Clear only after a successful commit (also when the view was switched away meanwhile).
+      gitViewStore.set(ws, { message: '' });
+      if (mountedRef.current) setMessageState('');
     });
   };
 

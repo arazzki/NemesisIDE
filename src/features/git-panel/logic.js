@@ -46,3 +46,75 @@ export function dirName(p) {
 export function postJson(body) {
   return { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) };
 }
+
+/** Trailing debounce with injectable timers (for tests). */
+export function createDebouncer(fn, ms, timers = globalThis) {
+  let t = null;
+  return {
+    trigger() {
+      if (t !== null) timers.clearTimeout(t);
+      t = timers.setTimeout(() => { t = null; fn(); }, ms);
+    },
+    cancel() {
+      if (t !== null) timers.clearTimeout(t);
+      t = null;
+    },
+  };
+}
+
+/** Lets an action through at most once per `minIntervalMs`. */
+export function createRateGate(minIntervalMs, now = Date.now) {
+  let last = -Infinity;
+  return {
+    allow() {
+      const n = now();
+      if (n - last < minIntervalMs) return false;
+      last = n;
+      return true;
+    },
+  };
+}
+
+/** True when data received at `receivedAt` is younger than `windowMs` at time `now`. */
+export function isFresh(receivedAt, now, windowMs) {
+  return !!receivedAt && now - receivedAt < windowMs;
+}
+
+/**
+ * Module-level state that survives the sidebar view unmounting (switching views), scoped to one
+ * workspace: reading it for a different workspace starts from `initial` again.
+ */
+export function createViewStore(initial) {
+  let workspace = null;
+  let state = { ...initial };
+  return {
+    get(ws) {
+      if (ws !== workspace) {
+        workspace = ws;
+        state = { ...initial };
+      }
+      return state;
+    },
+    set(ws, patch) {
+      if (ws !== workspace) {
+        workspace = ws;
+        state = { ...initial };
+      }
+      state = { ...state, ...patch };
+    },
+    reset() {
+      workspace = null;
+      state = { ...initial };
+    },
+  };
+}
+
+/** Shared by GitView (commit message, pending focus request from Ctrl+Shift+G). */
+export const gitViewStore = createViewStore({ message: '' });
+let focusRequested = false;
+export function requestCommitFocus() { focusRequested = true; }
+export function consumeCommitFocus() {
+  const r = focusRequested;
+  focusRequested = false;
+  return r;
+}

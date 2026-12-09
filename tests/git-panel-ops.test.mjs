@@ -111,3 +111,61 @@ test('runGit: abort signal stops read-only commands but is ignored for writes', 
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+// --- C2 / I3 client helpers ---
+import { createDebouncer, createRateGate, isFresh, createViewStore } from '../src/features/git-panel/logic.js';
+
+function fakeTimers() {
+  let now = 0;
+  let id = 0;
+  const timers = new Map();
+  return {
+    setTimeout: (fn, ms) => { timers.set(++id, { fn, at: now + ms }); return id; },
+    clearTimeout: (t) => timers.delete(t),
+    advance(ms) {
+      now += ms;
+      for (const [k, t] of [...timers]) if (t.at <= now) { timers.delete(k); t.fn(); }
+    },
+    pending: () => timers.size,
+  };
+}
+
+test('createDebouncer: trailing call after quiet period, cancel drops it', () => {
+  const ft = fakeTimers();
+  let calls = 0;
+  const d = createDebouncer(() => calls++, 1000, ft);
+  d.trigger(); ft.advance(500); d.trigger(); ft.advance(500); d.trigger(); ft.advance(999);
+  assert.equal(calls, 0);
+  ft.advance(1);
+  assert.equal(calls, 1);
+  d.trigger(); d.cancel(); ft.advance(5000);
+  assert.equal(calls, 1);
+  assert.equal(ft.pending(), 0);
+});
+
+test('createRateGate: allows at most once per interval', () => {
+  let now = 0;
+  const g = createRateGate(5000, () => now);
+  assert.equal(g.allow(), true);
+  now = 4999; assert.equal(g.allow(), false);
+  now = 5000; assert.equal(g.allow(), true);
+  now = 6000; assert.equal(g.allow(), false);
+});
+
+test('isFresh: data received within the window counts as fresh', () => {
+  assert.equal(isFresh(1000, 1500, 1000), true);
+  assert.equal(isFresh(1000, 2000, 1000), false);
+  assert.equal(isFresh(0, 2000, 1000), false);
+});
+
+test('createViewStore: keeps state per workspace and resets on workspace change', () => {
+  const s = createViewStore({ message: '' });
+  assert.equal(s.get('/a').message, '');
+  s.set('/a', { message: 'wip' });
+  assert.equal(s.get('/a').message, 'wip');
+  assert.equal(s.get('/b').message, '');
+  assert.equal(s.get('/a').message, '', 'switching workspace resets');
+  s.set('/a', { message: 'x' });
+  s.reset();
+  assert.equal(s.get('/a').message, '');
+});

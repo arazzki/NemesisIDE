@@ -4,6 +4,7 @@ import { X } from 'lucide-react';
 import { getLanguageFromPath } from '../../utils/languageHelper.js';
 
 const DIALOG_TITLE_ID = 'git-panel-diff-title';
+const OVERLAY_ID = 'git-panel.diff';
 
 export default function DiffOverlay({ api, theme }) {
   const [state, setState] = useState(null); // { path, status, original, modified, error }
@@ -43,6 +44,12 @@ export default function DiffOverlay({ api, theme }) {
   useEffect(() => {
     if (!path) return undefined;
     closeRef.current?.focus();
+    // One modal at a time: registering closes any other overlay (palette, quick open, ...);
+    // the host's window-level Esc closes us whatever has focus.
+    if (api.overlays) {
+      api.overlays.open(OVERLAY_ID, () => setState(null));
+      return () => api.overlays.close(OVERLAY_ID);
+    }
     const onKey = (e) => {
       if (e.key === 'Escape') {
         e.preventDefault();
@@ -51,7 +58,7 @@ export default function DiffOverlay({ api, theme }) {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [path]);
+  }, [api, path]);
 
   const wasOpen = useRef(false);
   useEffect(() => {
