@@ -80,37 +80,44 @@ function ensureDir(dir) {
   }
 }
 
-// Recursively get file tree
-function getFileTree(dir, relativeTo = WORKSPACE_DIR) {
-  const entries = fs.readdirSync(dir, { withFileTypes: true });
-  
+// Recursively get file tree (async, depth-limited, does not follow symlinked dirs)
+const MAX_TREE_DEPTH = 12;
+const HIDDEN_EXT = ['.class', '.exe', '.o', '.obj'];
+
+async function getFileTree(dir, relativeTo = WORKSPACE_DIR, depth = 0) {
+  const entries = await fs.promises.readdir(dir, { withFileTypes: true });
+
   const sortedEntries = entries.sort((a, b) => {
     if (a.isDirectory() && !b.isDirectory()) return -1;
     if (!a.isDirectory() && b.isDirectory()) return 1;
     return a.name.localeCompare(b.name);
   });
 
-  return sortedEntries
-    .filter(entry => 
-      !entry.name.startsWith('.') && 
-      entry.name !== 'node_modules' && 
-      !entry.name.endsWith('.class') &&
-      !entry.name.endsWith('.exe') &&
-      !entry.name.endsWith('.o') &&
-      !entry.name.endsWith('.obj')
-    )
-    .map(entry => {
-      const fullPath = path.join(dir, entry.name);
-      const relPath = path.relative(relativeTo, fullPath).replace(/\\/g, '/');
-      const isDir = entry.isDirectory();
+  const visible = sortedEntries.filter(entry =>
+    !entry.name.startsWith('.') &&
+    entry.name !== 'node_modules' &&
+    !HIDDEN_EXT.some(ext => entry.name.endsWith(ext))
+  );
 
-      return {
-        name: entry.name,
-        path: relPath,
-        type: isDir ? 'directory' : 'file',
-        children: isDir ? getFileTree(fullPath, relativeTo) : null
-      };
-    });
+  return Promise.all(visible.map(async entry => {
+    const fullPath = path.join(dir, entry.name);
+    const relPath = path.relative(relativeTo, fullPath).replace(/\\/g, '/');
+    const isDir = entry.isDirectory();
+
+    let children = null;
+    if (isDir) {
+      children = depth >= MAX_TREE_DEPTH
+        ? []
+        : await getFileTree(fullPath, relativeTo, depth + 1).catch(() => []);
+    }
+
+    return {
+      name: entry.name,
+      path: relPath,
+      type: isDir ? 'directory' : 'file',
+      children
+    };
+  }));
 }
 
 // -------------------------------------------------------------
@@ -367,9 +374,9 @@ app.post('/api/workspace/pick', (req, res) => {
 });
 
 // 1. Get workspace directory tree
-app.get('/api/tree', (req, res) => {
+app.get('/api/tree', async (req, res) => {
   try {
-    const tree = getFileTree(WORKSPACE_DIR);
+    const tree = await getFileTree(WORKSPACE_DIR);
     res.json({ success: true, tree });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
@@ -524,12 +531,28 @@ app.post('/api/move', (req, res) => {
   }
 });
 
-// 7. Search in workspace files
-app.get('/api/search', (req, res) => {
+// 7. Search in workspace files (async, bounded in time/size to avoid blocking the server)
+const SEARCH_MAX_RESULTS = 200;
+const SEARCH_MAX_FILE_BYTES = 2 * 1024 * 1024;
+const SEARCH_MAX_LINE_CHARS = 2000;   // lines longer than this are truncated before matching (ReDoS guard)
+const SEARCH_MAX_QUERY_CHARS = 200;
+const SEARCH_TIME_BUDGET_MS = 8000;
+const SEARCH_SKIP_DIRS = new Set(['node_modules', 'dist', 'build', 'release']);
+const SEARCH_BINARY_EXTS = new Set(['png', 'jpg', 'jpeg', 'gif', 'ico', 'pdf', 'zip', 'tar', 'gz', 'exe', 'dll', 'class', 'bin', 'woff', 'woff2', 'ttf', 'eot', 'mp4', 'mp3']);
+
+// Heuristic ReDoS guard: reject groups whose body contains a quantifier and that are themselves quantified, e.g. (a+)+
+function hasNestedQuantifier(src) {
+  return /\((?:[^()\\]|\\.)*[+*](?:[^()\\]|\\.)*\)[+*{]/.test(src);
+}
+
+app.get('/api/search', async (req, res) => {
   try {
     const query = req.query.q;
     if (!query || typeof query !== 'string' || query.trim() === '') {
       return res.json({ success: true, results: [] });
+    }
+    if (query.length > SEARCH_MAX_QUERY_CHARS) {
+      return res.status(400).json({ success: false, error: 'Query terlalu panjang.' });
     }
 
     const matchCase = req.query.matchCase === 'true';
@@ -539,6 +562,9 @@ app.get('/api/search', (req, res) => {
     let searchRegex;
     try {
       if (isRegex) {
+        if (hasNestedQuantifier(query)) {
+          return res.status(400).json({ success: false, error: 'Regex terlalu kompleks (quantifier bersarang).' });
+        }
         searchRegex = new RegExp(query, matchCase ? 'g' : 'gi');
       } else {
         const escaped = query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -549,63 +575,73 @@ app.get('/api/search', (req, res) => {
       return res.status(400).json({ success: false, error: 'Invalid regular expression' });
     }
 
-    const binaryExts = new Set(['png', 'jpg', 'jpeg', 'gif', 'ico', 'pdf', 'zip', 'tar', 'gz', 'exe', 'dll', 'class', 'bin', 'woff', 'woff2', 'ttf', 'eot', 'mp4', 'mp3']);
     const results = [];
-    const maxResults = 200;
+    const deadline = Date.now() + SEARCH_TIME_BUDGET_MS;
     let matchCount = 0;
+    let truncated = false;
+    let aborted = false;
+    req.on('close', () => { aborted = true; });
 
-    function searchDir(currentDir) {
-      if (matchCount >= maxResults) return;
-      const entries = fs.readdirSync(currentDir, { withFileTypes: true });
+    const done = () => aborted || matchCount >= SEARCH_MAX_RESULTS || (truncated = Date.now() > deadline);
+
+    async function searchFile(fullPath, name) {
+      const stat = await fs.promises.stat(fullPath);
+      if (stat.size > SEARCH_MAX_FILE_BYTES) return;
+
+      const content = await fs.promises.readFile(fullPath, 'utf8');
+      const lines = content.split(/\r?\n/);
+      const fileMatches = [];
+
+      for (let i = 0; i < lines.length; i++) {
+        const line = lines[i].length > SEARCH_MAX_LINE_CHARS ? lines[i].slice(0, SEARCH_MAX_LINE_CHARS) : lines[i];
+        searchRegex.lastIndex = 0;
+        if (searchRegex.test(line)) {
+          fileMatches.push({
+            line: i + 1,
+            text: line.length > 200 ? line.slice(0, 200) + '...' : line
+          });
+          matchCount++;
+          if (matchCount >= SEARCH_MAX_RESULTS) break;
+        }
+      }
+
+      if (fileMatches.length > 0) {
+        results.push({
+          path: path.relative(WORKSPACE_DIR, fullPath).replace(/\\/g, '/'),
+          name,
+          matches: fileMatches
+        });
+      }
+    }
+
+    async function searchDir(currentDir) {
+      if (done()) return;
+      let entries;
+      try {
+        entries = await fs.promises.readdir(currentDir, { withFileTypes: true });
+      } catch (e) {
+        return;
+      }
 
       for (const entry of entries) {
-        if (entry.name.startsWith('.') || entry.name === 'node_modules' || entry.name === 'dist' || entry.name === 'build' || entry.name === 'release') {
-          continue;
-        }
+        if (done()) return;
+        if (entry.name.startsWith('.') || SEARCH_SKIP_DIRS.has(entry.name)) continue;
 
         const fullPath = path.join(currentDir, entry.name);
         if (entry.isDirectory()) {
-          searchDir(fullPath);
+          await searchDir(fullPath);
         } else if (entry.isFile()) {
           const ext = path.extname(entry.name).slice(1).toLowerCase();
-          if (binaryExts.has(ext)) continue;
-
+          if (SEARCH_BINARY_EXTS.has(ext)) continue;
           try {
-            const stat = fs.statSync(fullPath);
-            if (stat.size > 2 * 1024 * 1024) continue; // Skip files > 2MB
-
-            const content = fs.readFileSync(fullPath, 'utf8');
-            const lines = content.split(/\r?\n/);
-            const fileMatches = [];
-
-            for (let i = 0; i < lines.length; i++) {
-              const line = lines[i];
-              if (searchRegex.test(line)) {
-                fileMatches.push({
-                  line: i + 1,
-                  text: line.length > 200 ? line.slice(0, 200) + '...' : line
-                });
-                matchCount++;
-                if (matchCount >= maxResults) break;
-              }
-              searchRegex.lastIndex = 0;
-            }
-
-            if (fileMatches.length > 0) {
-              const relPath = path.relative(WORKSPACE_DIR, fullPath).replace(/\\/g, '/');
-              results.push({
-                path: relPath,
-                name: entry.name,
-                matches: fileMatches
-              });
-            }
+            await searchFile(fullPath, entry.name);
           } catch (e) {}
         }
       }
     }
 
-    searchDir(WORKSPACE_DIR);
-    res.json({ success: true, results, totalMatches: matchCount });
+    await searchDir(WORKSPACE_DIR);
+    if (!aborted) res.json({ success: true, results, totalMatches: matchCount, truncated });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
   }
