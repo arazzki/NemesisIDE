@@ -13,8 +13,8 @@ export function fuzzyScore(query, candidate) {
     let s = 1;
     if (idx === prev + 1) s += 5;
     if (idx === 0) s += 8;
-    else if (SEPARATORS.includes(candidate[idx - 1])) s += 6;
-    else if (candidate[idx] !== candidate[idx].toLowerCase() && candidate[idx - 1] === candidate[idx - 1].toLowerCase()) s += 4;
+    else if (SEPARATORS.includes(candidate[idx - 1])) s += 3;
+    else if (candidate[idx] !== candidate[idx].toLowerCase() && candidate[idx - 1] === candidate[idx - 1].toLowerCase()) s += 2;
     score += s;
     prev = idx;
     ci = idx + 1;
