@@ -5,3 +5,7 @@ export function rankCommands(query, commands) {
   if (!query) return visible;
   return fuzzyFilter(query, visible, (c) => c.title);
 }
+
+export function shouldRestoreEditorFocus({ reason, activeElementIsBodyOrPalette }) {
+  return (reason === 'escape' || reason === 'outside') && !!activeElementIsBodyOrPalette;
+}
