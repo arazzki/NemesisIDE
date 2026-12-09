@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { buildSearchUrl, summarize } from './logic.js';
+import { buildSearchUrl, DEFAULT_OPTS, searchViewStore, summarize } from './logic.js';
 
 const TOGGLES = [
   { key: 'matchCase', label: 'Aa', title: 'Cocokkan huruf besar/kecil' },
@@ -9,10 +9,25 @@ const TOGGLES = [
 
 export default function SearchView({ api, theme }) {
   const sb = theme.sidebar;
-  const [q, setQ] = useState('');
-  const [opts, setOpts] = useState({ matchCase: false, wholeWord: false, isRegex: false });
-  const [state, setState] = useState({ status: 'idle', data: null, error: '' });
+  // Query, toggles and last results live in a module-level store so they survive switching views.
+  const [q, setQ] = useState(() => searchViewStore.get(api.workspace.path).q);
+  const [opts, setOpts] = useState(() => searchViewStore.get(api.workspace.path).opts);
+  const [state, setState] = useState(() => {
+    const { result } = searchViewStore.get(api.workspace.path);
+    return result ? { status: 'done', data: result.data, error: '' } : { status: 'idle', data: null, error: '' };
+  });
   const inputRef = useRef(null);
+
+  useEffect(() => {
+    searchViewStore.set(api.workspace.path, { q, opts });
+  }, [api, q, opts]);
+
+  useEffect(() => api.events.on('workspace:changed', () => {
+    searchViewStore.reset();
+    setQ('');
+    setOpts(DEFAULT_OPTS);
+    setState({ status: 'idle', data: null, error: '' });
+  }), [api]);
 
   useEffect(() => {
     inputRef.current?.focus();
@@ -24,15 +39,25 @@ export default function SearchView({ api, theme }) {
 
   useEffect(() => {
     if (!q.trim()) {
+      searchViewStore.set(api.workspace.path, { result: null });
       setState({ status: 'idle', data: null, error: '' });
+      return undefined;
+    }
+    const url = buildSearchUrl({ q, ...opts });
+    // Remounting with the same query shows the stored results instead of searching again.
+    const stored = searchViewStore.get(api.workspace.path).result;
+    if (stored?.url === url) {
+      setState({ status: 'done', data: stored.data, error: '' });
       return undefined;
     }
     const controller = new AbortController();
     const timer = setTimeout(async () => {
       setState((s) => ({ ...s, status: 'loading', error: '' }));
       try {
-        const data = await api.fetchApi(buildSearchUrl({ q, ...opts }), { signal: controller.signal });
-        if (!controller.signal.aborted) setState({ status: 'done', data, error: '' });
+        const data = await api.fetchApi(url, { signal: controller.signal });
+        if (controller.signal.aborted) return;
+        searchViewStore.set(api.workspace.path, { result: { url, data } });
+        setState({ status: 'done', data, error: '' });
       } catch (err) {
         if (controller.signal.aborted || err?.name === 'AbortError') return;
         setState({ status: 'error', data: null, error: err.message || 'Pencarian gagal' });
