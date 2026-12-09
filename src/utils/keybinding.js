@@ -29,7 +29,12 @@ export function matchesKeybinding(e, combo) {
   if ((e.ctrlKey || e.metaKey) !== mods.has('ctrl')) return false;
   if (!!e.shiftKey !== mods.has('shift')) return false;
   if (!!e.altKey !== mods.has('alt')) return false;
-  if (String(e.key).toLowerCase() === key) return true;
-  // Shift/Option change e.key (e.g. Shift+9 -> '('); fall back to the physical key.
+  const pressed = String(e.key).toLowerCase();
+  if (pressed === key) return true;
+  // A Latin letter/digit in e.key is authoritative: on Dvorak/AZERTY the physical key (e.code)
+  // differs, and matching it would steal the editor's own shortcuts (e.g. Dvorak Ctrl+L).
+  if (/^[a-z0-9]$/.test(pressed)) return false;
+  // Shift/Option or a non-Latin layout change e.key (e.g. Shift+9 -> '(', Cyrillic 'з');
+  // fall back to the physical key.
   return !!e.code && e.code === codeForKey(key);
 }
