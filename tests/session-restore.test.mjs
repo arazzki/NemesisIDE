@@ -168,3 +168,128 @@ test('workspace switch after restore: pending write is dropped, later writes use
   e.flush();
   assert.deepEqual(parseSession(e.data.get('nemesis.session:/other')), EMPTY);
 });
+
+// ---- I6: in-app workspace switch, restore token, degraded-restore protection ----
+function makeEnv2({ sessions = {}, tree, wsPath = '/w' } = {}) {
+  const data = new Map(Object.entries(sessions).map(([p, v]) => [sessionKey(p), v]));
+  const storage = { getItem: (k) => (data.has(k) ? data.get(k) : null), setItem: (k, v) => data.set(k, v) };
+  const timers = [];
+  const setTimeoutFn = (fn, ms) => { timers.push({ fn, ms, live: true }); return timers.length - 1; };
+  const clearTimeoutFn = (id) => { if (timers[id]) timers[id].live = false; };
+  const flush = () => timers.filter((t) => t.live).forEach((t) => { t.live = false; t.fn(); });
+  let clock = 0;
+  const sleeps = [];
+  const sleep = (ms) => new Promise((r) => { sleeps.push(ms); clock += ms; if (env.onSleep) env.onSleep(sleeps.length); r(); });
+  const listeners = {};
+  const api = {
+    workspace: { path: wsPath, name: 'w' },
+    tree,
+    tabs: [],
+    activeTabPath: null,
+    opened: [],
+    events: {
+      on(n, fn) { (listeners[n] ||= new Set()).add(fn); return () => listeners[n].delete(fn); },
+      emit(n, p) { (listeners[n] || []).forEach((f) => f(p)); },
+    },
+    async openFile(p) {
+      if (env.gate) await env.gate(p);
+      api.opened.push(p);
+      if (!api.tabs.some((t) => t.path === p)) api.tabs = [...api.tabs, tab(p)];
+      api.activeTabPath = p;
+      api.events.emit('tabs:changed');
+    },
+  };
+  const env = { api, data, timers, flush, sleeps, advance: (ms) => { clock += ms; }, onSleep: null, gate: null };
+  env.mod = createSessionRestore({ storage, setTimeoutFn, clearTimeoutFn, sleep, now: () => clock });
+  return env;
+}
+const settle = () => new Promise((r) => setTimeout(r, 0));
+const switchTo = (e, path) => {
+  e.api.workspace = { path, name: path };
+  e.api.tabs = [];
+  e.api.activeTabPath = null;
+  e.api.events.emit('tabs:changed'); // host emits the cleared tab strip first
+  e.api.events.emit('workspace:changed', e.api.workspace);
+};
+
+test('in-app workspace switch restores the new workspace once its tree arrives', async () => {
+  const w2 = JSON.stringify({ paths: ['x', 'y'], active: 'x' });
+  const e = makeEnv2({ sessions: { '/w2': w2 }, tree: [file('a')] });
+  await e.mod.onReady(e.api);
+  e.onSleep = (n) => { if (n === 2) e.api.tree = [file('x'), file('y')]; }; // tree fetch lands later
+  switchTo(e, '/w2');
+  for (let i = 0; i < 10; i++) await settle();
+  assert.deepEqual(e.api.opened, ['y', 'x']);
+  assert.equal(e.api.activeTabPath, 'x');
+  e.flush();
+  assert.equal(e.data.get(sessionKey('/w2')), w2, 'restore itself does not rewrite the session');
+});
+
+test('in-app switch: tab changes before the restore ends never overwrite the new workspace session', async () => {
+  const w2 = JSON.stringify({ paths: ['x'], active: 'x' });
+  const e = makeEnv2({ sessions: { '/w2': w2 }, tree: [file('a')] });
+  await e.mod.onReady(e.api);
+  let release;
+  e.gate = (p) => (p === 'x' ? new Promise((r) => { release = r; }) : undefined);
+  e.onSleep = () => { e.api.tree = [file('x')]; };
+  switchTo(e, '/w2');
+  for (let i = 0; i < 10; i++) await settle();
+  e.api.tabs = [tab('q')];
+  e.api.events.emit('tabs:changed'); // e.g. a file opened while the restore is still running
+  e.flush();
+  assert.equal(e.data.get(sessionKey('/w2')), w2);
+  release();
+  for (let i = 0; i < 10; i++) await settle();
+  assert.ok(e.api.opened.includes('x'));
+});
+
+test('in-app switch waits at most ~3 s for the tree, then restores from what is there', async () => {
+  const w2 = JSON.stringify({ paths: ['a'], active: 'a' });
+  const e = makeEnv2({ sessions: { '/w2': w2 }, tree: [file('a')] });
+  await e.mod.onReady(e.api);
+  switchTo(e, '/w2');
+  for (let i = 0; i < 80; i++) await settle();
+  const waited = e.sleeps.reduce((s, ms) => s + ms, 0);
+  assert.ok(waited >= 3000 && waited <= 3200, `waited ${waited}`);
+  assert.deepEqual(e.api.opened, ['a']);
+});
+
+test('restore token: an older overlapping restore cannot re-enable writes for a newer one', async () => {
+  const s = JSON.stringify({ paths: ['a', 'b'], active: 'b' });
+  const e = makeEnv2({ sessions: { '/w': s }, tree: [file('a'), file('b')] });
+  const releases = [];
+  e.gate = () => new Promise((r) => releases.push(r));
+  const first = e.mod.onReady(e.api);
+  const second = e.mod.onReady(e.api); // StrictMode double mount
+  for (let i = 0; i < 5; i++) await settle();
+  releases.shift()(); // first restore's open completes; it is superseded and stops
+  await first;
+  e.api.tabs = [tab('zzz')];
+  e.api.events.emit('tabs:changed');
+  e.flush();
+  assert.equal(e.data.get(sessionKey('/w')), s, 'second restore still running: no write');
+  while (releases.length) { releases.shift()(); await settle(); await settle(); }
+  assert.equal(await second, true);
+});
+
+test('empty restore: the host auto-open does not clobber the saved session; later user changes do', async () => {
+  const s = JSON.stringify({ paths: ['gone1', 'gone2'], active: 'gone1' });
+  const e = makeEnv2({ sessions: { '/w': s }, tree: [file('a'), file('b')] });
+  assert.equal(await e.mod.onReady(e.api), false);
+  await e.api.openFile('a'); // host default first-file open
+  e.flush();
+  assert.equal(e.data.get(sessionKey('/w')), s);
+  e.advance(5000);
+  await e.api.openFile('b'); // user action later
+  e.flush();
+  assert.deepEqual(parseSession(e.data.get(sessionKey('/w'))), { paths: ['a', 'b'], active: 'b' });
+});
+
+test('degraded (partial) restore does not immediately persist the smaller tab set', async () => {
+  const s = JSON.stringify({ paths: ['a', 'gone'], active: 'a' });
+  const e = makeEnv2({ sessions: { '/w': s }, tree: [file('a')] });
+  assert.equal(await e.mod.onReady(e.api), true);
+  e.api.events.emit('tabs:changed'); // late echo of the restore's own open
+  e.flush();
+  assert.equal(e.data.get(sessionKey('/w')), s);
+});
