@@ -21,9 +21,9 @@ export default function register(app, ctx) {
 
   // Shared guard: the workspace must itself be the repository root. Otherwise repo-root-relative
   // git semantics (HEAD:path, whole-index commit) could reach files outside the workspace.
-  async function isRepoRoot() {
+  async function isRepoRoot(signal) {
     const cwd = ctx.getWorkspaceDir();
-    const top = await git(['rev-parse', '--show-toplevel']);
+    const top = await git(['rev-parse', '--show-toplevel'], { signal });
     return top.code === 0 && sameDir(top.stdout.trim(), cwd);
   }
 
@@ -47,9 +47,19 @@ export default function register(app, ctx) {
   };
   const NOT_ROOT = 'Folder kerja bukan akar repository git';
 
+  // Abort read-only git work when the client goes away before the response was sent
+  // (runGit honours the signal for read-only commands only).
+  const clientGone = (res) => {
+    const ac = new AbortController();
+    res.on('close', () => { if (!res.writableFinished) ac.abort(); });
+    return ac.signal;
+  };
+
   app.get('/api/git-panel/changes', async (req, res) => {
-    if (!(await isRepoRoot())) return res.json(NOT_GIT);
-    const r = await git(['status', '--porcelain=v1', '-b', '-z', '-uall']);
+    const signal = clientGone(res);
+    if (!(await isRepoRoot(signal))) return signal.aborted ? undefined : res.json(NOT_GIT);
+    const r = await git(['status', '--porcelain=v1', '-b', '-z', '-uall'], { signal });
+    if (r.aborted) return undefined;
     if (r.tooLarge || r.timedOut) return gitFail(res, r, 'git status failed');
     if (r.code !== 0) return res.json(NOT_GIT);
     res.json({ success: true, isGit: true, ...parsePorcelainZ(r.stdout) });
@@ -76,8 +86,10 @@ export default function register(app, ctx) {
     const message = req.body?.message;
     if (typeof message !== 'string' || !message.trim()) return fail(res, 400, new Error('Pesan commit tidak boleh kosong'));
     if (!(await isRepoRoot())) return fail(res, 409, new Error(NOT_ROOT));
-    // Commit may run hooks, so it gets a longer timeout than other commands.
-    const r = await git(['commit', '-m', message], { timeoutMs: limits.commitTimeoutMs ?? 60000 });
+    // Commit may run hooks (husky/lint-staged). It is never killed - neither on timeout nor when
+    // the client disconnects - because a force-killed commit leaves .git/index.lock behind; after
+    // a long timeout the request answers 504 while git finishes in the background.
+    const r = await git(['commit', '-m', message], { timeoutMs: limits.commitTimeoutMs ?? 10 * 60 * 1000, killOnTimeout: false });
     if (r.code !== 0) return gitFail(res, r, (r.stdout || '').trim() || 'git commit failed');
     res.json({ success: true });
   });
@@ -89,13 +101,16 @@ export default function register(app, ctx) {
     } catch (err) {
       return fail(res, 400, err);
     }
-    if (!(await isRepoRoot())) return res.json({ success: true, content: '' });
+    const signal = clientGone(res);
+    if (!(await isRepoRoot(signal))) return signal.aborted ? undefined : res.json({ success: true, content: '' });
     const spec = `HEAD:./${rel}`;
-    const type = await git(['cat-file', '-t', spec]);
+    const type = await git(['cat-file', '-t', spec], { signal });
+    if (type.aborted) return undefined;
     if (type.timedOut) return gitFail(res, type, 'git failed');
     if (type.code !== 0) return res.json({ success: true, content: '' }); // untracked / no HEAD
     if (type.stdout.trim() !== 'blob') return fail(res, 400, new Error('Path bukan file'));
-    const r = await git(['cat-file', 'blob', spec]);
+    const r = await git(['cat-file', 'blob', spec], { signal });
+    if (r.aborted) return undefined;
     if (r.tooLarge || r.timedOut) return gitFail(res, r, 'git failed');
     if (r.code !== 0) return res.json({ success: true, content: '' });
     if (r.stdout.slice(0, 8000).includes('\0')) return res.json({ success: true, content: '', binary: true });

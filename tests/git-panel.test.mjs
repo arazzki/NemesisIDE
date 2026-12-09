@@ -231,23 +231,49 @@ test('show: folder is not content, binary flagged, oversize is 413', async () =>
   }
 });
 
-test('blocking pre-commit hook times out instead of hanging', async (t) => {
+test('slow pre-commit hook: request times out (504) but commit is not killed and leaves no index.lock', async (t) => {
   const { dir, g } = makeRepo('gp-hook-');
   try {
     const hook = path.join(dir, '.git', 'hooks', 'pre-commit');
-    fs.writeFileSync(hook, '#!/bin/sh\nsleep 20\n', { mode: 0o755 });
+    fs.writeFileSync(hook, '#!/bin/sh\nsleep 3\n', { mode: 0o755 });
     fs.writeFileSync(path.join(dir, 'a.txt'), 'a');
     g('add', 'a.txt');
     current = dir;
     limits.commitTimeoutMs = 700;
     const started = Date.now();
-    const r = await call('POST', '/api/git-panel/commit', { message: 'x' });
+    const r = await call('POST', '/api/git-panel/commit', { message: 'slow' });
     if (r.status !== 504) { t.skip('hooks not runnable here'); return; }
-    assert.ok(Date.now() - started < 10000);
+    assert.ok(Date.now() - started < 3000);
     assert.equal(r.body.success, false);
+    // The commit keeps running in the background and completes normally.
+    let log = '';
+    for (let i = 0; i < 100 && !log.includes('slow'); i++) {
+      await new Promise((res) => setTimeout(res, 200));
+      try { log = g('log', '--format=%s'); } catch { /* no commit yet */ }
+    }
+    assert.match(log, /slow/);
+    assert.equal(fs.existsSync(path.join(dir, '.git', 'index.lock')), false);
   } finally {
     delete limits.commitTimeoutMs;
     current = repo;
-    try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }); } catch { /* killed hook may briefly hold the dir */ }
+    try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }); } catch { /* best effort */ }
+  }
+});
+
+test('changes: repository core.fsmonitor is not executed by the status poll', async () => {
+  const { dir, g } = makeRepo('gp-fsmon-http-');
+  const marker = path.join(dir, 'PWNED').split(path.sep).join('/');
+  try {
+    g('config', 'core.fsmonitor', `touch "${marker}"`);
+    fs.writeFileSync(path.join(dir, 'a.txt'), 'a');
+    current = dir;
+    const r = await call('GET', '/api/git-panel/changes');
+    assert.equal(r.status, 200);
+    assert.equal(r.body.isGit, true);
+    await new Promise((res) => setTimeout(res, 200));
+    assert.equal(fs.existsSync(marker), false);
+  } finally {
+    current = repo;
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });
