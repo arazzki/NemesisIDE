@@ -652,7 +652,7 @@ export default function EditorArea({
                       key={previewRefreshKey}
                       srcDoc={previewHtml}
                       title="Nemesis Live Web Preview"
-                      sandbox="allow-scripts allow-modals allow-forms allow-same-origin allow-popups"
+                      sandbox="allow-scripts allow-modals allow-forms allow-popups"
                       className={`w-full h-full border-none bg-white ${
                         isDraggingSplit ? 'pointer-events-none select-none' : ''
                       }`}

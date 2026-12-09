@@ -1,4 +1,4 @@
-const { app, BrowserWindow, shell, dialog, ipcMain } = require('electron');
+const { app, BrowserWindow, shell, dialog, ipcMain, session } = require('electron');
 const path = require('path');
 const http = require('http');
 const { pathToFileURL } = require('url');
@@ -6,10 +6,22 @@ const { pathToFileURL } = require('url');
 let mainWindow = null;
 let activeServer = null;
 
+// Only the app's own pages may talk to privileged IPC handlers.
+function isTrustedSender(event) {
+  try {
+    const url = new URL(event.senderFrame ? event.senderFrame.url : event.sender.getURL());
+    const allowed = new Set([`http://localhost:${PORT}`, `http://127.0.0.1:${PORT}`, new URL(DEV_URL).origin]);
+    return allowed.has(url.origin);
+  } catch (e) {
+    return false;
+  }
+}
+
 // -------------------------------------------------------------
 // Native Dialog IPC Handlers
 // -------------------------------------------------------------
-ipcMain.handle('dialog:openDirectory', async () => {
+ipcMain.handle('dialog:openDirectory', async (event) => {
+  if (!isTrustedSender(event)) return null;
   if (!mainWindow || mainWindow.isDestroyed()) return null;
   const result = await dialog.showOpenDialog(mainWindow, {
     properties: ['openDirectory', 'createDirectory'],
@@ -21,11 +33,13 @@ ipcMain.handle('dialog:openDirectory', async () => {
   return result.filePaths[0];
 });
 
-ipcMain.on('window:minimize', () => {
+ipcMain.on('window:minimize', (event) => {
+  if (!isTrustedSender(event)) return;
   if (mainWindow && !mainWindow.isDestroyed()) mainWindow.minimize();
 });
 
-ipcMain.on('window:maximize', () => {
+ipcMain.on('window:maximize', (event) => {
+  if (!isTrustedSender(event)) return;
   if (mainWindow && !mainWindow.isDestroyed()) {
     if (mainWindow.isMaximized()) {
       mainWindow.unmaximize();
@@ -35,11 +49,13 @@ ipcMain.on('window:maximize', () => {
   }
 });
 
-ipcMain.on('window:close', () => {
+ipcMain.on('window:close', (event) => {
+  if (!isTrustedSender(event)) return;
   if (mainWindow && !mainWindow.isDestroyed()) mainWindow.close();
 });
 
 ipcMain.on('window:setTitleBarOverlay', (event, options) => {
+  if (!isTrustedSender(event)) return;
   if (mainWindow && !mainWindow.isDestroyed() && typeof mainWindow.setTitleBarOverlay === 'function') {
     try {
       mainWindow.setTitleBarOverlay(options);
@@ -154,6 +170,7 @@ function createWindow() {
     webPreferences: {
       nodeIntegration: false,
       contextIsolation: true,
+      sandbox: true,
       spellcheck: false,
       preload: path.join(__dirname, 'preload.cjs')
     }
@@ -171,9 +188,10 @@ function createWindow() {
     }, 800);
   });
 
-  // F12 toggles DevTools for developer debugging
+  // F12 toggles DevTools, but only in development (or when NEMESIS_DEVTOOLS=1)
+  const devToolsEnabled = IS_DEV || !app.isPackaged || process.env.NEMESIS_DEVTOOLS === '1';
   mainWindow.webContents.on('before-input-event', (event, input) => {
-    if (input.key === 'F12' && input.type === 'keyDown') {
+    if (devToolsEnabled && input.key === 'F12' && input.type === 'keyDown') {
       mainWindow.webContents.toggleDevTools();
       event.preventDefault();
     }
@@ -186,13 +204,23 @@ function createWindow() {
 
   mainWindow.loadURL(targetURL);
 
-  // External links open in default OS browser
-  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    if (url.startsWith('http:') || url.startsWith('https:')) {
-      shell.openExternal(url);
-      return { action: 'deny' };
+  // Never navigate the privileged window away from the app; send web links to the OS browser
+  const appOrigin = new URL(targetURL).origin;
+  mainWindow.webContents.on('will-navigate', (event, url) => {
+    let origin = '';
+    try { origin = new URL(url).origin; } catch (e) {}
+    if (origin !== appOrigin) {
+      event.preventDefault();
+      if (/^https?:/i.test(url)) shell.openExternal(url);
     }
-    return { action: 'allow' };
+  });
+
+  // External links open in default OS browser; no other new windows are allowed
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:/i.test(url)) {
+      shell.openExternal(url);
+    }
+    return { action: 'deny' };
   });
 
   mainWindow.on('closed', () => {
@@ -201,6 +229,8 @@ function createWindow() {
 }
 
 app.whenReady().then(async () => {
+  // The IDE needs no camera/mic/geolocation/etc. Deny every permission request.
+  session.defaultSession.setPermissionRequestHandler((wc, permission, callback) => callback(false));
   await ensureBackendServer();
   createWindow();
 
