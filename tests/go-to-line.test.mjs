@@ -33,3 +33,11 @@ test('run tolerates a missing action', async () => {
   const editor = { focus() {}, getAction: () => null };
   await assert.doesNotReject(async () => cmd.run({ getEditor: () => editor }));
 });
+
+import { shouldDispatchCommand } from '../src/features/hostLogic.js';
+
+test('Ctrl+G is not dispatched while a modal overlay is open (would focus the editor underneath)', () => {
+  assert.equal(!!cmd.allowInModal, false);
+  assert.equal(shouldDispatchCommand(cmd, true), false);
+  assert.equal(shouldDispatchCommand(cmd, false), true);
+});
