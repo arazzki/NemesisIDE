@@ -8,6 +8,7 @@ import {
 import { getFileBadgeColor } from '../utils/languageHelper';
 import { getTheme } from '../utils/themeHelper';
 import FileTreeItem from './FileTreeItem';
+import { useFeatures } from '../features/FeatureHost';
 
 export default function Sidebar({
   activeView,
@@ -26,6 +27,7 @@ export default function Sidebar({
   theme: userTheme
 }) {
   const theme = userTheme || getTheme(editorSettings?.theme || 'nemesis-dark');
+  const { registry, api } = useFeatures();
   const [selectedFolder, setSelectedFolder] = useState(null);
   const [newPrompt, setNewPrompt] = useState(null); // { type: 'file' | 'directory', targetDir: string }
   const [itemNameInput, setItemNameInput] = useState('');
@@ -77,6 +79,12 @@ export default function Sidebar({
       isRoot: true
     });
   };
+
+  const contributedView = registry.sidebarViews.find((v) => v.id === activeView);
+  if (contributedView) {
+    const ViewComponent = contributedView.component;
+    return <ViewComponent api={api} theme={theme} />;
+  }
 
   if (activeView === 'about') {
     return (

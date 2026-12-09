@@ -2,6 +2,7 @@ import React from 'react';
 import { GitBranch, CheckCircle } from 'lucide-react';
 import { getLanguageFromPath } from '../utils/languageHelper';
 import { getTheme } from '../utils/themeHelper';
+import { useFeatures } from '../features/FeatureHost';
 
 export default function StatusBar({
   activeFile,
@@ -12,6 +13,9 @@ export default function StatusBar({
   theme: userTheme
 }) {
   const theme = userTheme || getTheme('nemesis-dark');
+  const { registry, api, theme: featureTheme } = useFeatures();
+  const leftItems = registry.statusItems.filter((s) => s.align === 'left');
+  const rightItems = registry.statusItems.filter((s) => s.align === 'right');
   const currentLang = activeFile ? getLanguageFromPath(activeFile.path) : 'Plain Text';
 
   return (
@@ -36,10 +40,18 @@ export default function StatusBar({
             <span>{saveStatus}</span>
           </div>
         )}
+
+        {leftItems.map(({ id, component: Item }) => (
+          <Item key={id} api={api} theme={featureTheme || theme} />
+        ))}
       </div>
 
       {/* Right info */}
       <div className="flex items-center space-x-4">
+        {rightItems.map(({ id, component: Item }) => (
+          <Item key={id} api={api} theme={featureTheme || theme} />
+        ))}
+
         {activeFile && (
           <>
             <div>

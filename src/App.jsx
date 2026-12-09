@@ -1,9 +1,11 @@
-import React, { useState, useEffect, useCallback, useRef, Suspense, lazy } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef, Suspense, lazy } from 'react';
 import { Folder } from 'lucide-react';
 import ActivityBar from './components/ActivityBar';
 import Sidebar from './components/Sidebar';
 import StatusBar from './components/StatusBar';
 import { getTheme } from './utils/themeHelper';
+import FeatureHost from './features/FeatureHost';
+import { loadFeatureModules } from './features';
 
 // Monaco (inside EditorArea) is by far the heaviest dependency: load it on demand so the
 // activity bar, sidebar and status bar paint immediately.
@@ -57,6 +59,76 @@ export default function App() {
     } catch (e) {}
   }, [editorSettings]);
 
+  // --- Feature extension points: stable FeatureApi backed by "latest" refs ---
+  const featureModules = useMemo(() => loadFeatureModules(), []);
+  const apiStateRef = useRef({ tree: [], tabs: [], activeTabPath: null, workspaceInfo: { path: '', name: 'Workspace' } });
+  const handleOpenFileRef = useRef();
+  const featureEditorRef = useRef(null);
+  const featureMonacoRef = useRef(null);
+  const pendingRevealRef = useRef(null);
+  const api = useMemo(() => {
+    const listeners = new Map();
+    const reveal = (pos) => {
+      const editor = featureEditorRef.current;
+      editor.revealLineInCenter(pos.line);
+      editor.setPosition({ lineNumber: pos.line, column: pos.column || 1 });
+      editor.focus();
+    };
+    const instance = {
+      get workspace() { return apiStateRef.current.workspaceInfo; },
+      get tree() { return apiStateRef.current.tree; },
+      get tabs() { return apiStateRef.current.tabs; },
+      get activeTabPath() { return apiStateRef.current.activeTabPath; },
+      get commands() { return instance.__host ? instance.__host.registry.commands : []; },
+      async openFile(filePath, opts) {
+        await handleOpenFileRef.current(filePath);
+        if (!opts || !opts.line) return;
+        if (!featureEditorRef.current) {
+          pendingRevealRef.current = opts;
+          return;
+        }
+        // Let the editor swap to the newly opened tab's model before moving the cursor.
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        reveal(opts);
+      },
+      async runCommand(id) {
+        const cmd = instance.commands.find((c) => c.id === id);
+        if (!cmd) throw new Error(`Unknown command: ${id}`);
+        await cmd.run(instance);
+      },
+      setActiveView,
+      getEditor: () => featureEditorRef.current,
+      getMonaco: () => featureMonacoRef.current,
+      async fetchApi(path, init) {
+        const res = await fetch(path, init);
+        const data = await res.json();
+        if (!data.success) throw new Error(data.error || data.message || 'Request failed');
+        return data;
+      },
+      events: {
+        on(name, fn) {
+          if (!listeners.has(name)) listeners.set(name, new Set());
+          listeners.get(name).add(fn);
+          return () => listeners.get(name).delete(fn);
+        },
+        emit(name, payload) {
+          (listeners.get(name) || []).forEach((fn) => fn(payload));
+        }
+      }
+    };
+    instance.onEditorReady = (editor, monaco) => {
+      featureEditorRef.current = editor;
+      featureMonacoRef.current = monaco;
+      instance.events.emit('editor:ready');
+      if (pendingRevealRef.current) {
+        const pos = pendingRevealRef.current;
+        pendingRevealRef.current = null;
+        setTimeout(() => reveal(pos), 50);
+      }
+    };
+    return instance;
+  }, []);
+
   // Synchronize native window controls (minimize/maximize/close) in Electron
   useEffect(() => {
     if (window.electronAPI && typeof window.electronAPI.setTitleBarOverlay === 'function') {
@@ -71,6 +143,7 @@ export default function App() {
       const res = await fetch('/api/workspace');
       const data = await res.json();
       if (data.success) {
+        apiStateRef.current.workspaceInfo = { path: data.path, name: data.name };
         setWorkspaceInfo({ path: data.path, name: data.name });
         document.title = data.name ? `${data.name} - Nemesis IDE` : 'Nemesis IDE';
       }
@@ -85,6 +158,7 @@ export default function App() {
       const res = await fetch('/api/tree');
       const data = await res.json();
       if (data.success) {
+        apiStateRef.current.tree = data.tree;
         setTree(data.tree);
         setServerStatus('connected');
         return data.tree;
@@ -174,8 +248,12 @@ export default function App() {
 
   // Initial load: fetch workspace and file tree
   useEffect(() => {
-    fetchWorkspaceInfo();
-    fetchTree().then((initialTree) => {
+    const workspaceReady = fetchWorkspaceInfo();
+    fetchTree().then(async (initialTree) => {
+      await workspaceReady;
+      // Features may open their own initial files (e.g. restore session); only auto-open if none did.
+      const handledByFeature = api.__host ? await api.__host.runReady() : false;
+      if (handledByFeature) return;
       if (initialTree && initialTree.length > 0) {
         const firstFile = initialTree.find((i) => i.type === 'file') || (initialTree[0].children && initialTree[0].children[0]);
         if (firstFile) {
@@ -183,7 +261,7 @@ export default function App() {
         }
       }
     });
-  }, [fetchTree, fetchWorkspaceInfo]);
+  }, [fetchTree, fetchWorkspaceInfo, api]);
 
   // Always keep latest tabs ref for auto-reload listeners
   const tabsRef = useRef(tabs);
@@ -473,6 +551,15 @@ export default function App() {
   // Keep latest references for global shortcut handlers
   const handleSaveFileRef = useRef();
   handleSaveFileRef.current = handleSaveFile;
+  handleOpenFileRef.current = handleOpenFile;
+  apiStateRef.current.tabs = tabs;
+  apiStateRef.current.activeTabPath = activeTabPath;
+  apiStateRef.current.tree = tree;
+  apiStateRef.current.workspaceInfo = workspaceInfo;
+
+  useEffect(() => {
+    if (workspaceInfo.path) api.events.emit('workspace:changed', workspaceInfo);
+  }, [workspaceInfo.path, api]); // eslint-disable-line react-hooks/exhaustive-deps
   const handleSaveAllDirtyRef = useRef();
   handleSaveAllDirtyRef.current = handleSaveAllDirty;
   const handleOpenFolderRef = useRef();
@@ -716,6 +803,7 @@ export default function App() {
   const theme = getTheme(editorSettings.theme);
 
   return (
+    <FeatureHost modules={featureModules} api={api} theme={theme}>
     <div 
       onDragOver={(e) => e.preventDefault()}
       onDrop={handleGlobalDrop}
@@ -838,6 +926,7 @@ export default function App() {
             isRunning={isRunning}
             editorSettings={editorSettings}
             onCursorChange={(line, col) => setCursorPosition({ line, col })}
+            onEditorReady={api.onEditorReady}
             theme={theme}
           />
           </Suspense>
@@ -868,5 +957,6 @@ export default function App() {
         theme={theme}
       />
     </div>
+    </FeatureHost>
   );
 }

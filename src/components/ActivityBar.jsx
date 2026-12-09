@@ -1,6 +1,7 @@
 import React from 'react';
 import { Files, Terminal, Settings, Play, Info } from 'lucide-react';
 import { getTheme } from '../utils/themeHelper';
+import { useFeatures } from '../features/FeatureHost';
 
 export default function ActivityBar({ 
   activeView, 
@@ -12,6 +13,7 @@ export default function ActivityBar({
   theme: userTheme
 }) {
   const theme = userTheme || getTheme('nemesis-dark');
+  const { registry } = useFeatures();
 
   return (
     <aside 
@@ -42,6 +44,24 @@ export default function ActivityBar({
           )}
           <Files size={20} />
         </button>
+
+        {registry.sidebarViews.map((view) => (
+          <button
+            key={view.id}
+            onClick={() => setActiveView(view.id)}
+            title={view.title}
+            style={{
+              backgroundColor: activeView === view.id ? theme.activityBar.activeBg : 'transparent',
+              color: activeView === view.id ? theme.activityBar.activeText : theme.activityBar.inactiveText
+            }}
+            className={`p-2 rounded-lg transition-colors relative ${activeView !== view.id ? theme.activityBar.hoverBg : ''}`}
+          >
+            {activeView === view.id && (
+              <div className={`absolute left-0 top-1.5 bottom-1.5 w-0.5 ${theme.activityBar.indicatorBg} rounded-r`} />
+            )}
+            <view.icon size={20} />
+          </button>
+        ))}
 
         <button
           onClick={() => setIsTerminalOpen(!isTerminalOpen)}

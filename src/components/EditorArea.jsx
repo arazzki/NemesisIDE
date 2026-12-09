@@ -23,6 +23,7 @@ export default function EditorArea({
   isRunning,
   editorSettings,
   onCursorChange,
+  onEditorReady,
   theme: userTheme
 }) {
   const theme = userTheme || getTheme(editorSettings.theme);
@@ -138,6 +139,7 @@ export default function EditorArea({
 
   const handleEditorDidMount = (editor, monaco) => {
     editorRef.current = editor;
+    if (onEditorReady) onEditorReady(editor, monaco);
 
     // Enable HTML Auto-Close Tag on '>' and Auto-Quote on '='
     setupHtmlAutoCloseAndQuotes(editor, monaco);
