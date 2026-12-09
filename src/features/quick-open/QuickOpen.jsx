@@ -3,6 +3,7 @@ import { flattenTree } from '../../utils/tree.js';
 import { parseQuery, rankFiles, shouldRestoreEditorFocus } from './logic.js';
 
 const LIST_ID = 'quick-open-list';
+const OVERLAY_ID = 'quick-open';
 const optId = (i) => `quick-open-opt-${i}`;
 
 export default function QuickOpen({ api, theme }) {
@@ -13,6 +14,7 @@ export default function QuickOpen({ api, theme }) {
   const listRef = useRef(null);
   const panelRef = useRef(null);
   const timerRef = useRef(null);
+  const closeRef = useRef(null);
 
   useEffect(() => () => clearTimeout(timerRef.current), []);
 
@@ -21,6 +23,9 @@ export default function QuickOpen({ api, theme }) {
     setRaw('');
     setSelected(0);
     setOpen(true);
+    // One modal at a time: closes e.g. the palette; the host closes us the same way
+    // (reason 'superseded') or on Esc pressed anywhere (reason 'escape').
+    api.overlays?.open(OVERLAY_ID, (reason) => closeRef.current?.(reason));
   }), [api]);
 
   useEffect(() => {
@@ -43,6 +48,7 @@ export default function QuickOpen({ api, theme }) {
   if (!open) return null;
 
   const close = (reason) => {
+    api.overlays?.close(OVERLAY_ID);
     setOpen(false);
     clearTimeout(timerRef.current);
     timerRef.current = setTimeout(() => {
@@ -51,6 +57,8 @@ export default function QuickOpen({ api, theme }) {
       if (shouldRestoreEditorFocus({ reason, activeElementIsBodyOrPalette })) api.getEditor()?.focus();
     }, 0);
   };
+
+  closeRef.current = close;
 
   const run = (path) => {
     if (!path) return;

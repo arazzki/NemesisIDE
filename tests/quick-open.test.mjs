@@ -50,3 +50,7 @@ test('shouldRestoreEditorFocus only on escape/outside with neutral focus', () =>
   assert.equal(shouldRestoreEditorFocus({ reason: 'run', activeElementIsBodyOrPalette: true }), false);
   assert.equal(shouldRestoreEditorFocus({ reason: 'escape', activeElementIsBodyOrPalette: false }), false);
 });
+
+test('shouldRestoreEditorFocus does not steal focus when superseded by another overlay', () => {
+  assert.equal(shouldRestoreEditorFocus({ reason: 'superseded', activeElementIsBodyOrPalette: true }), false);
+});
