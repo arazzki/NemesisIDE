@@ -19,3 +19,16 @@ test('composing fails', () => {
 test('normalizeKeybinding orders modifiers', () => {
   assert.equal(normalizeKeybinding('Shift+Ctrl+P'), 'ctrl+shift+p');
 });
+
+test('shifted digit matches via e.code', () => {
+  assert.equal(matchesKeybinding({ key: '(', code: 'Digit9', ctrlKey: true, shiftKey: true, metaKey: false, altKey: false }, 'ctrl+shift+9'), true);
+});
+test('shifted punctuation matches via e.code', () => {
+  assert.equal(matchesKeybinding({ key: '?', code: 'Slash', ctrlKey: true, shiftKey: true, metaKey: false, altKey: false }, 'ctrl+shift+/'), true);
+});
+test('macOS option+letter matches via e.code', () => {
+  assert.equal(matchesKeybinding({ key: 'π', code: 'KeyP', ctrlKey: false, shiftKey: false, metaKey: false, altKey: true }, 'alt+p'), true);
+});
+test('mismatching code still fails', () => {
+  assert.equal(matchesKeybinding({ key: 'x', code: 'KeyX', ctrlKey: true, shiftKey: false, metaKey: false, altKey: false }, 'ctrl+p'), false);
+});
