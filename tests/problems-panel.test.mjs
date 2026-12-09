@@ -52,3 +52,11 @@ test('shouldRestoreEditorFocus only on escape/outside when focus is lost', () =>
   assert.equal(shouldRestoreEditorFocus({ reason: 'outside', activeElementIsBodyOrPalette: false }), false);
   assert.equal(shouldRestoreEditorFocus({ reason: 'run', activeElementIsBodyOrPalette: true }), false);
 });
+
+import { severityClass } from '../src/features/problems-panel/logic.js';
+
+test('severityClass maps severities to Tailwind classes (info has none)', () => {
+  assert.equal(severityClass(8), 'text-red-500');
+  assert.equal(severityClass(4), 'text-amber-500');
+  assert.equal(severityClass(2), '');
+});

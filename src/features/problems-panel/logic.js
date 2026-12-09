@@ -46,3 +46,10 @@ export function groupMarkers(markers, cap = DEFAULT_CAP) {
 export function shouldRestoreEditorFocus({ reason, activeElementIsBodyOrPalette }) {
   return (reason === 'escape' || reason === 'outside') && !!activeElementIsBodyOrPalette;
 }
+
+// Tailwind class for the severity icon; info returns '' so the caller uses the theme muted colour.
+export function severityClass(severity) {
+  if (severity === ERROR) return 'text-red-500';
+  if (severity === WARNING) return 'text-amber-500';
+  return '';
+}

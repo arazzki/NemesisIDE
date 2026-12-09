@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { XCircle, AlertTriangle, Info } from 'lucide-react';
-import { groupMarkers, shouldRestoreEditorFocus } from './logic.js';
+import { groupMarkers, severityClass, shouldRestoreEditorFocus } from './logic.js';
 
 const LIST_ID = 'problems-list';
 const optId = (i) => `problems-opt-${i}`;
@@ -91,7 +91,6 @@ export default function ProblemsOverlay({ api, theme }) {
   };
 
   const sb = theme.sidebar;
-  const colorFor = (severity) => (severity === 8 ? '#ef4444' : severity === 4 ? '#f59e0b' : sb.textMuted);
   let flatIndex = 0;
 
   return (
@@ -144,7 +143,12 @@ export default function ProblemsOverlay({ api, theme }) {
                     className="flex items-center px-3 py-1.5 text-sm cursor-pointer"
                     style={{ background: i === index ? sb.cardBg : 'transparent', color: sb.text }}
                   >
-                    <Icon size={14} aria-hidden="true" className="shrink-0 mr-2" style={{ color: colorFor(item.severity) }} />
+                    <Icon
+                      size={14}
+                      aria-hidden="true"
+                      className={`shrink-0 mr-2 ${severityClass(item.severity)}`}
+                      style={item.severity === 8 || item.severity === 4 ? undefined : { color: sb.textMuted }}
+                    />
                     <span className="truncate flex-1">{item.message}</span>
                     <span className="ml-2 text-xs shrink-0" style={{ color: sb.textMuted }}>{`${item.line}:${item.column}`}</span>
                   </div>
