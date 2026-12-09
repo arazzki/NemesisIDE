@@ -6,6 +6,7 @@ import { fileURLToPath } from 'url';
 import { spawn } from 'child_process';
 import { getTemplateForFile } from './templates.js';
 import { resolveInside } from './pathSafety.js';
+import { loadRoutes } from './routes/loader.js';
 import { buildAllowedOrigins, localOnlyGuard, LOOPBACK_BIND } from './security.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -909,6 +910,9 @@ app.get('/api/run', (req, res) => {
     }
   });
 });
+
+// Auto-load feature routes (server/routes/*.js)
+await loadRoutes(app, { getWorkspaceDir: () => WORKSPACE_DIR, resolveInside: getSafePath, broadcastSSE }, path.join(__dirname, 'routes'));
 
 // Serve frontend build if dist folder exists (for production & Electron desktop app)
 const DIST_DIR = path.resolve(__dirname, '..', 'dist');
