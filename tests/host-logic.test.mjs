@@ -70,3 +70,12 @@ test('shouldDispatchCommand: blocks commands while a modal is open unless allowI
   assert.equal(shouldDispatchCommand({ id: 'editor.gotoLine' }, true), false);
   assert.equal(shouldDispatchCommand({ id: 'palette.open', allowInModal: true }, true), true);
 });
+
+test('overlay stack: close callbacks receive the reason (superseded / escape)', () => {
+  const reasons = [];
+  const s = createOverlayStack();
+  s.open('a', (r) => reasons.push(`a:${r}`));
+  s.open('b', (r) => reasons.push(`b:${r}`));
+  s.closeTop();
+  assert.deepEqual(reasons, ['a:superseded', 'b:escape']);
+});
